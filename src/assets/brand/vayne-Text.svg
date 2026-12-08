@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg viewBox="50 70 1340 365" fill="none" version="1.1" id="vayne-text" xmlns="http://www.w3.org/2000/svg">
+  <title>VAYNE</title>
+  <g fill="#FFFFFF">
+    <path id="path-V" fill-rule="evenodd" d="M 100 90 L 170 270 H 190 L 260 90 H 228 L 180 220 L 132 90 Z"/>
+    <path id="path-A" fill-rule="evenodd" d="M 447.5 90 L 370 270 H 402 L 420 228 H 475 L 493 270 H 525 L 447.5 90 Z M 447.5 138 L 432 198 H 463 Z"/>
+    <path id="path-Y" fill-rule="evenodd" d="M 625 90 H 657 L 697.5 168 L 738 90 H 770 L 713.5 200 V 270 H 681.5 V 200 Z"/>
+    <path id="path-N" fill-rule="evenodd" d="M 890 90 H 922 L 998 222 V 90 H 1030 V 270 H 998 L 922 138 V 270 H 890 Z"/>
+    <path id="path-E" fill-rule="evenodd" d="M 1160 90 H 1285 V 120 H 1192 V 165 H 1275 V 195 H 1192 V 240 H 1285 V 270 H 1160 Z"/>
+  </g>
+</svg>
