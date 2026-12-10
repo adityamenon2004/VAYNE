@@ -1575,7 +1575,7 @@ function UpdatesGroup() {
                     title: version ? "Couldn't update" : "Couldn't check for updates",
                     note: u.error ?? "Try again in a moment",
                     control: version
-                      ? <Button onClick={() => window.open("https://github.com", "_blank", "noopener")}>Download</Button>
+                      ? <Button onClick={() => void window.bytune?.installUpdate()}>Download</Button>
                       : check,
                   }
                 : { title: "Updates", note: `You have version ${current}`, control: check };

@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url);
 
 const STUBS = {
   electron: `
-    export const app = { isPackaged: false, getVersion: () => "9.9.9" };
+    export const app = { get isPackaged() { return globalThis.__packaged === true; }, getVersion: () => "1.2.0" };
     export const shell = { openExternal: (url) => { globalThis.__opened.push(url); return Promise.resolve(); } };
     export class Notification {
       static isSupported() { return true; }
@@ -26,7 +26,16 @@ const STUBS = {
   "./persist": `
     export function readData(name) { return globalThis.__store[name] ?? null; }
     export async function writeData(name, data) { globalThis.__store[name] = data; }`,
-  "electron-updater": `export const autoUpdater = {};`,
+  "electron-updater": `
+    export const autoUpdater = {
+      autoDownload: true,
+      autoInstallOnAppQuit: true,
+      setFeedURL(cfg) { globalThis.__feed = cfg; },
+      on(ev, fn) { globalThis.__listeners[ev] = fn; },
+      checkForUpdates() { return globalThis.__checkForUpdates(); },
+      downloadUpdate() { return globalThis.__downloadUpdate(); },
+      quitAndInstall(silent, forceRun) { globalThis.__quitAndInstall.push({ silent, forceRun }); },
+    };`,
 };
 
 async function load() {
@@ -44,17 +53,23 @@ async function load() {
   return require(outfile);
 }
 
-process.env.BYTUNE_UPDATE_TEST_VERSION = "1.0.1";
+process.env.VAYNE_UPDATE_TEST_VERSION = "1.0.1";
+globalThis.__packaged = false;
 globalThis.__opened = [];
 globalThis.__notes = [];
 globalThis.__store = {};
+globalThis.__feed = null;
+globalThis.__listeners = {};
+globalThis.__quitAndInstall = [];
+globalThis.__checkForUpdates = async () => ({ isUpdateAvailable: false });
+globalThis.__downloadUpdate = async () => undefined;
 const updater = await load();
 const seen = [];
 updater.startUpdates((s) => seen.push(s), () => undefined);
 
 /** GitHub's /releases/latest, as fetch sees it with redirect: "manual". */
 const github = (location, status = 302) => async () => ({ status, headers: { get: (h) => (h === "location" ? location : null) } });
-const TAG = (v) => `https://github.com/rishiteja21/ByTune/releases/tag/${v}`;
+const TAG = (v) => `https://github.com/adityamenon2004/VAYNE/releases/tag/${v}`;
 
 test("versions: only a newer x.y.z counts", () => {
   assert.equal(updater.newerVersion("v1.1.0", "1.0.1"), "1.1.0");
@@ -67,9 +82,11 @@ test("versions: only a newer x.y.z counts", () => {
 });
 
 test("the latest release's tag comes from where GitHub redirects", () => {
+  assert.equal(updater.RELEASES, "https://github.com/adityamenon2004/VAYNE/releases");
+  assert.equal(updater.DOWNLOAD_PAGE, "https://github.com/adityamenon2004/VAYNE/releases");
   assert.equal(updater.tagFromLocation(TAG("v1.2.0")), "v1.2.0");
   assert.equal(updater.tagFromLocation(`${TAG("v1.2.0")}/`), "v1.2.0");
-  assert.equal(updater.tagFromLocation("https://github.com/rishiteja21/ByTune/releases"), null, "no release yet");
+  assert.equal(updater.tagFromLocation("https://github.com/adityamenon2004/VAYNE/releases"), null, "no release yet");
   assert.equal(updater.tagFromLocation(null), null);
 });
 
@@ -107,4 +124,68 @@ test("where it can't install itself (a Mac, a dev run), Update opens the downloa
   await updater.installUpdate();
   assert.deepEqual(globalThis.__opened, [updater.DOWNLOAD_PAGE]);
   assert.equal(updater.updateState().status, "available", "nothing downloads");
+});
+
+test("isVayneInstallerInfo accepts VAYNE installers and rejects ByTune/Resonance artifacts", () => {
+  assert.equal(updater.isVayneInstallerInfo({ path: "VAYNE-Setup.exe", files: [{ url: "VAYNE-Setup.exe" }] }), true);
+  assert.equal(updater.isVayneInstallerInfo({ path: "VAYNE-1.2.1-Setup.exe" }), true);
+  assert.equal(updater.isVayneInstallerInfo({ path: "ByTune-Setup.exe", files: [{ url: "ByTune-Setup.exe" }] }), false);
+  assert.equal(updater.isVayneInstallerInfo({ path: "Resonance-Setup.exe" }), false);
+  assert.equal(updater.isVayneInstallerInfo({ path: "VAYNE-Setup.exe", files: [{ url: "ByTune-Setup.exe" }] }), false);
+  assert.equal(updater.isVayneInstallerInfo({}), false);
+});
+
+test("packaged Windows updater pins the VAYNE GitHub feed, verifies VAYNE installer, and restarts silently", async () => {
+  if (process.platform !== "win32") return;
+  globalThis.__packaged = true;
+  globalThis.__opened = [];
+  globalThis.__feed = null;
+  globalThis.__quitAndInstall = [];
+  updater.startUpdates(() => undefined, () => undefined);
+  assert.equal(updater.updateState().current, "1.2.0");
+  assert.equal(updater.updateState().installs, true);
+
+  let requestedUrl = null;
+  globalThis.fetch = async (url) => {
+    requestedUrl = url;
+    return { status: 302, headers: { get: (h) => (h === "location" ? TAG("v1.2.1") : null) } };
+  };
+  await updater.checkForUpdates(false);
+  assert.equal(requestedUrl, "https://github.com/adityamenon2004/VAYNE/releases/latest");
+  assert.equal(updater.updateState().status, "available");
+
+  // Reject a non-VAYNE installer returned in metadata without downloading it.
+  let downloaded = false;
+  globalThis.__checkForUpdates = async () => ({
+    isUpdateAvailable: true,
+    updateInfo: { path: "ByTune-Setup.exe", files: [{ url: "ByTune-Setup.exe" }] },
+  });
+  globalThis.__downloadUpdate = async () => { downloaded = true; };
+  await updater.installUpdate();
+  assert.equal(downloaded, false);
+  assert.equal(updater.updateState().status, "error");
+  assert.deepEqual(globalThis.__feed, { provider: "github", owner: "adityamenon2004", repo: "VAYNE" });
+
+  // Clicking Download on error opens VAYNE releases page.
+  await updater.installUpdate();
+  assert.deepEqual(globalThis.__opened, ["https://github.com/adityamenon2004/VAYNE/releases"]);
+
+  // Valid VAYNE update downloads and restarts cleanly.
+  globalThis.fetch = github(TAG("v1.2.1"));
+  await updater.checkForUpdates(false);
+  globalThis.__checkForUpdates = async () => ({
+    isUpdateAvailable: true,
+    updateInfo: { path: "VAYNE-Setup.exe", files: [{ url: "VAYNE-Setup.exe" }] },
+  });
+  globalThis.__downloadUpdate = async () => {
+    downloaded = true;
+    globalThis.__listeners["download-progress"]?.({ percent: 50 });
+  };
+  await updater.installUpdate();
+  assert.equal(downloaded, true);
+  assert.equal(updater.updateState().status, "ready");
+  assert.equal(updater.updateState().percent, 100);
+
+  updater.restartToUpdate();
+  assert.deepEqual(globalThis.__quitAndInstall, [{ silent: true, forceRun: true }]);
 });

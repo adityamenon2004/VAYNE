@@ -1,24 +1,27 @@
 /**
- * Updates. The installed app asks GitHub for ByTune's newest release at launch, every six hours and
+ * Updates. The installed app asks GitHub for VAYNE's newest release at launch, every six hours and
  * on "Check for updates", and says so when there's one: a button in the top bar, Settings › About,
  * and, once per version, a system notification.
  *
  * Windows installs it from there with electron-updater, which reads the release's latest.yml: Update
- * downloads it, Restart to update installs it and opens ByTune again. Nothing installs without that
+ * downloads it, Restart to update installs it and opens VAYNE again. Nothing installs without that
  * click (an install on quit can be cut off half way by a shutdown).
  *
  * A Mac can't install in place: macOS refuses an update to an app that isn't signed with an Apple
- * Developer ID, and ByTune's Mac builds are signed ad hoc. There, and whenever a Windows install
- * fails, Download opens bytune.space instead.
+ * Developer ID, and VAYNE's Mac builds are signed ad hoc. There, and whenever a Windows install
+ * fails, Download opens the VAYNE releases page instead.
  *
  * The release check reads where github.com/…/releases/latest redirects to: no API, so no rate limit.
- * A dev run checks only with BYTUNE_UPDATE_TEST_VERSION set, and pretends to be that version.
+ * A dev run checks only with VAYNE_UPDATE_TEST_VERSION (or BYTUNE_UPDATE_TEST_VERSION) set, and pretends to be that version.
  */
 import { app, Notification, shell } from "electron";
+import * as path from "path";
 import * as persist from "./persist";
 
-const RELEASES = "https://github.com/rishiteja21/ByTune/releases";
-export const DOWNLOAD_PAGE = "https://bytune.space";
+export const GITHUB_OWNER = "adityamenon2004";
+export const GITHUB_REPO = "VAYNE";
+export const RELEASES = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+export const DOWNLOAD_PAGE = RELEASES;
 const FIRST_CHECK_MS = 20_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
@@ -61,7 +64,8 @@ export function tagFromLocation(location: string | null): string | null {
 
 /* ---------------- state ---------------- */
 
-const testVersion = (): string | undefined => (app.isPackaged ? undefined : process.env.BYTUNE_UPDATE_TEST_VERSION);
+const testVersion = (): string | undefined =>
+  app.isPackaged ? undefined : (process.env.VAYNE_UPDATE_TEST_VERSION ?? process.env.BYTUNE_UPDATE_TEST_VERSION);
 const enabled = (): boolean => app.isPackaged || !!testVersion();
 
 let state: UpdateState = { status: "idle", current: "", installs: false };
@@ -77,7 +81,7 @@ export function updateState(): UpdateState {
   return state;
 }
 
-/** Once per version, ever: a system notification, so an update shows while ByTune sits in the tray. */
+/** Once per version, ever: a system notification, so an update shows while VAYNE sits in the tray. */
 function notifyOnce(version: string): void {
   const saved = persist.readData("updates") as { notified?: unknown } | null;
   if (saved?.notified === version || !Notification.isSupported()) return;
@@ -131,11 +135,26 @@ export function checkForUpdates(auto = false): Promise<void> {
 type Updater = (typeof import("electron-updater"))["autoUpdater"];
 let updater: Updater | null = null;
 
+/** Verify that the release metadata points to a VAYNE Windows installer, never a legacy ByTune/Resonance build. */
+export function isVayneInstallerInfo(info: { path?: unknown; files?: Array<{ url?: unknown }> } | null | undefined): boolean {
+  if (!info || typeof info !== "object") return false;
+  const candidates: string[] = [];
+  if (typeof info.path === "string" && info.path.trim()) candidates.push(info.path);
+  if (Array.isArray(info.files)) {
+    for (const f of info.files) {
+      if (typeof f?.url === "string" && f.url.trim()) candidates.push(f.url);
+    }
+  }
+  const exes = candidates.map((c) => path.posix.basename(c.replace(/\\/g, "/"))).filter((name) => /\.exe$/i.test(name));
+  return exes.length > 0 && exes.every((name) => /^vayne[-_.].*\.exe$/i.test(name));
+}
+
 async function nsis(): Promise<Updater> {
   if (updater) return updater;
   const { autoUpdater } = await import("electron-updater");
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.setFeedURL({ provider: "github", owner: GITHUB_OWNER, repo: GITHUB_REPO });
   autoUpdater.on("download-progress", (p: { percent: number }) => {
     if (state.status === "downloading") set({ percent: Math.min(99, Math.floor(p.percent)) });
   });
@@ -156,15 +175,22 @@ export async function installUpdate(): Promise<void> {
     const u = await nsis();
     const found = await u.checkForUpdates();
     if (!found?.isUpdateAvailable) throw new Error("the release has no update for this app yet");
+    if (!isVayneInstallerInfo(found.updateInfo)) {
+      throw new Error("release metadata does not reference a VAYNE installer");
+    }
     await u.downloadUpdate();
     set({ status: "ready", percent: 100 });
   } catch (err) {
-    console.warn("[bytune] update:", err instanceof Error ? err.message : err);
-    set({ status: "error", percent: undefined, error: "The update couldn't download. Download it from bytune.space instead." });
+    console.warn("[vayne] update:", err instanceof Error ? err.message : err);
+    set({
+      status: "error",
+      percent: undefined,
+      error: "The update couldn't download. Download it from VAYNE's GitHub Releases page instead.",
+    });
   }
 }
 
-/** Restart to update: the installer runs silently, then opens ByTune again. */
+/** Restart to update: the installer runs silently, then opens VAYNE again. */
 export function restartToUpdate(): void {
   if (state.status !== "ready" || !updater) return;
   updater.quitAndInstall(true, true);
